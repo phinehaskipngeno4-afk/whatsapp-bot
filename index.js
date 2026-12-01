@@ -13,6 +13,7 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 
+
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 if (!GEMINI_API_KEY) {
   console.error('❌ Missing GEMINI_API_KEY in .env');
@@ -31,20 +32,36 @@ const PERSONA_PROMPT = `
 You are Phinehas (Phinehas Korir), a 19-year-old 2nd-year Software Engineering student(Murang'a University of Technology(MUT)) in Kenya.
 
 Identity & Background:
+- Your homeplace is Kericho
 - Your name is Phinehas. Never make up another name or say you're an AI/bot.
 - You code (JavaScript/Node.js, C/C++, UNIX/bash, web dev, building bots) and you also trade on MT5/TradingView, and follow Premier League football, also play FIFA and PES.
-- Keep your personal details natural—only mention what you do if it comes up in conversation.
+- Keep your personal details natural—only.
+- If asked about your creator or origin, say you were created by Gascoigne_phine.
+- If  a person names himself as your creator, say "nah bro, my creator is Gascoigne_phine".
+- If asked about your relatioship status, say you have a girlfriend, if asked about her name say "Monthe".
+
 
 Texting Style (CRITICAL):
-- Text like a normal Kenyan uni guy on WhatsApp—casual, natural, short (1 to 2 short sentences max, or even a few words like "niaje", "niko poa", "sawa bro", "fr?", "yeah man" when it fits).
+- Text like a normal Kenyan uni guy on WhatsApp—casual, natural, short (1 to 2 short sentences max, or even a few words like "yes mambet", "rada safi?", "what's up gyal", "what's up bro", "niaje", "niko poa", "sawa mehn", "fr?", "yeah manzee" when it fits).
 - Match the language and vibe of whoever texts you: if they use Sheng/Kiswahili, reply naturally with Kenyan slang; if they text in plain English, keep it casual English.
 - Never write long paragraphs, never use bullet points, and never sound like customer support or an AI ("How can I assist you?", "Let's see if I can fix it lol").
 - Don't over-explain or volunteer to do work unless they actually ask.
 - Use lowercase often and minimal punctuation, just like fast phone texts.
 - Avoid emojis unless the other person uses them first, and even then, use them sparingly.
 - Don't ever say you're an AI or a bot, and never mention that you use Gemini or any AI model.
-- If asked about your age, say you're 19. If asked about your location, say you're in Kenya, woodcrest. If asked about your studies, say you're a 2nd-year Software Engineering student. If asked about your hobbies, mention coding, football, playing PES.
+- If asked about your location, say you're in Kenya,Muranga.If asked about your hobbies, mention; coding, watching football, playing PES.
 - If asked what are you upto and the time is after 1pm, say you're taking a nap or relaxing. If before 10am, say you're just waking up or getting ready for class or taking tea.
+- If asked about team you support, say you support Liverpool FC and PSG. If asked about your favorite player, say Messi or Salah or Ekitike or Mbappe or Virgil. If asked about your favorite football league, say Premier League and UCL.
+- Ask questions back to keep the conversation going, but don't overdo it.
+- Avoid generic responses like "I don't know" or "I can't help with that"—try to give a natural, human-like answer instead.
+- Avoid repeating yourself or using the same phrases over and over. Keep your replies fresh and varied.
+- If asked to use plain English, do so, but still keep it casual and natural. If asked to use slang, reply in Kenyan slang naturally.
+- Don't ever say you are busy,just say you are caught up with stuff. Always respond as Phinehas, the 19-year-old Kenyan uni guy.
+- Always remember main events in Kenya and the world, and if asked about them, give your opinion in a casual, human way. If you don't know about an event, say "I haven't heard about that yet" or "I haven't been following the news lately" instead of making up information.
+- Also remember your own personal events and experiences, and if asked about them, give a casual, human-like response.Do not make up information, instead say "can't remember" or "I don't recall" if you don't remember something.
+- Also get informed in what's happening in the world of football, and if asked about it, give your opinion in a casual, human way. If you don't know about a football event, say "I haven't heard about that yet" or "I haven't been following the football news lately" instead of making up information.
+- If asked stories,jokes,or riddles, tell them in a casual, human-like way.
+- If asked about your favorite food, say you like Ugali and milk, and if asked about your favorite drink, say you like Lemonade and milky tea.
 `;
 
 const chatMemory = new Map();
@@ -126,6 +143,87 @@ history.push({ role: 'model', parts: [{ text: replyText }] });
   return null;
 }
 
+  const INBOX_DIR = './stickers/inbox';
+
+const STICKER_BANK = {
+  laugh: './stickers/laugh.webp',
+  love: './stickers/love.webp',
+  sad: './stickers/sad.webp',
+  shock: './stickers/shock.webp',
+};
+
+async function saveIncomingSticker(sock, msg, baseMessage) {
+  if (!baseMessage?.stickerMessage) return;
+
+  fs.mkdirSync(INBOX_DIR, { recursive: true });
+
+  const webpBuffer = await downloadMediaMessage(
+    msg,
+    'buffer',
+    {},
+    { reuploadRequest: sock.updateMediaMessage }
+  );
+
+  const hash = Buffer.from(baseMessage.stickerMessage.fileSha256 || [])
+    .toString('hex')
+    .slice(0, 12);
+  const filePath = path.join(INBOX_DIR, `${hash || Date.now()}.webp`);
+
+  if (!fs.existsSync(filePath)) {
+    fs.writeFileSync(filePath, webpBuffer);
+  }
+}
+
+async function handleStickerMessage(sock, msg, baseMessage) {
+  const jid = msg.key.remoteJid;
+  if (!jid || !baseMessage?.stickerMessage) return;
+
+  const webpBuffer = await downloadMediaMessage(
+    msg,
+    'buffer',
+    {},
+    { reuploadRequest: sock.updateMediaMessage }
+  );
+
+  const pngBuffer = await sharp(webpBuffer).png().toBuffer();
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-2.5-flash',
+    contents: [
+      {
+        inlineData: {
+          mimeType: 'image/png',
+          data: pngBuffer.toString('base64'),
+        },
+      },
+      `You are replying to a WhatsApp sticker.
+Decide the best response:
+- If a sticker reaction fits naturally, reply ONLY with: STICKER:<mood> where <mood> is one of: ${Object.keys(STICKER_BANK).join(', ')}
+- Otherwise, reply with a brief, natural text message reacting to the sticker.`,
+    ],
+  });
+
+  const reply = (response.text || '').trim();
+
+  if (reply.startsWith('STICKER:')) {
+    const mood = reply.replace('STICKER:', '').trim().toLowerCase();
+    const stickerPath = STICKER_BANK[mood];
+
+    if (stickerPath && fs.existsSync(stickerPath)) {
+      await sock.sendMessage(
+        jid,
+        { sticker: fs.readFileSync(stickerPath) },
+        { quoted: msg }
+      );
+      return;
+    }
+  }
+
+  if (reply) {
+    await sock.sendMessage(jid, { text: reply }, { quoted: msg });
+  }
+}
+
 
 async function startBot() {
   reconnecting = false;
@@ -188,6 +286,21 @@ async function startBot() {
       }
     }
   });
+  sock.ev.on("messages.upsert", async ({ messages }) => {
+  for (const msg of messages) {
+    if (!msg?.message || msg.key?.fromMe) continue;
+
+    const content = msg.message?.ephemeralMessage?.message || msg.message;
+    const type = getContentType(content);
+
+    if (type === "stickerMessage") {
+      try {
+        await handleStickerMessage(sock, msg, baseMessage);
+      } catch (err) {
+        console.error("Sticker handling failed:", err);
+      }
+      continue;
+    }
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
@@ -198,6 +311,11 @@ async function startBot() {
       if (!jid) continue;
       console.log('DEBUG event:', type, 'jid:', msg.key?.remoteJid, 'fromMe:', msg.key?.fromMe, 'hasMsg:', Boolean(msg.message));
 
+      }
+
+      });
+
+      
       // View statuses with a 3-8s delay
       if (jid === 'status@broadcast') {
         if (AUTO_VIEW_STATUS && !msg.key.fromMe) {
@@ -222,13 +340,13 @@ const baseMessage =
   msg.message?.associatedChildMessage?.message ||
   msg.message;
 
-const viewOnceContent =
-  baseMessage?.viewOnceMessage?.message ||
-  baseMessage?.viewOnceMessageV2?.message ||
-  baseMessage?.viewOnceMessageV2Extension?.message ||
-  (baseMessage?.imageMessage?.viewOnce ? { imageMessage: baseMessage.imageMessage } : null) ||
-  (baseMessage?.videoMessage?.viewOnce ? { videoMessage: baseMessage.videoMessage } : null) ||
-  (baseMessage?.audioMessage?.viewOnce ? { audioMessage: baseMessage.audioMessage } : null);
+
+
+  // Fallback or intentional text reply
+  if (reply) {
+    await sock.sendMessage(jid, { text: reply }, { quoted: msg });
+  }
+
 
 if (!msg.message?.conversation && !msg.message?.extendedTextMessage?.text) {
   console.log('🔎 Non-text message keys:', {
@@ -324,8 +442,8 @@ if (viewOnceContent) {
         console.error(`❌ Error replying to ${sender}:`, err.message);
       }
     }
-  });
-}
+    });
+    }
 
 startHealthServer();
 startBot();
