@@ -24,7 +24,6 @@ const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
 const AUTO_VIEW_STATUS = true;
 const REPLY_COOLDOWN_MS = 4000;
 const PORT = Number(process.env.PORT) || 3000;
-const VIEW_ONCE_TARGET_JID = process.env.VIEW_ONCE_TARGET_JID || '254116953857@s.whatsapp.net';
 const DOWNLOAD_DIR = path.resolve('./view_once_downloads');
 fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
 
@@ -242,6 +241,7 @@ async function startBot() {
     auth: state,
     logger: pino({ level: 'silent' }),
     printQRInTerminal: false,
+    
   });
 
   sock.ev.on('creds.update', saveCreds);
@@ -262,7 +262,7 @@ async function startBot() {
         }
       }, 3000);
     }
-  }
+  };
 
   sock.ev.on('connection.update', (update) => {
     const { connection, lastDisconnect } = update;
@@ -286,164 +286,90 @@ async function startBot() {
       }
     }
   });
-  sock.ev.on("messages.upsert", async ({ messages }) => {
+sock.ev.on('messages.upsert', async ({ messages, type }) => {
+  if (type !== 'notify') return;
+
   for (const msg of messages) {
     if (!msg?.message || msg.key?.fromMe) continue;
 
-    const content = msg.message?.ephemeralMessage?.message || msg.message;
-    const type = getContentType(content);
+    const jid = msg.key?.remoteJid;
+    if (!jid) continue;
 
-    if (type === "stickerMessage") {
+    const baseMessage =
+      msg.message?.ephemeralMessage?.message ||
+      msg.message?.associatedChildMessage?.message ||
+      msg.message;
+
+    console.log('DEBUG event:', type, 'jid:', jid, 'fromMe:', msg.key?.fromMe);
+
+    if (getContentType(baseMessage) === 'stickerMessage') {
       try {
         await handleStickerMessage(sock, msg, baseMessage);
       } catch (err) {
-        console.error("Sticker handling failed:", err);
+        console.error('Sticker handling failed:', err);
       }
       continue;
     }
 
-  sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return;
-
-    for (const msg of messages) {
-      if (!msg.message) continue;
-      const jid = msg.key.remoteJid;
-      if (!jid) continue;
-      console.log('DEBUG event:', type, 'jid:', msg.key?.remoteJid, 'fromMe:', msg.key?.fromMe, 'hasMsg:', Boolean(msg.message));
-
-      }
-
-      });
-
-      
-      // View statuses with a 3-8s delay
-      if (jid === 'status@broadcast') {
-        if (AUTO_VIEW_STATUS && !msg.key.fromMe) {
-          const poster = (msg.key.participant || 'unknown').split('@')[0];
-          await sleep(Math.floor(Math.random() * 5000) + 3000);
-          try {
-            await sock.readMessages([msg.key]);
-            console.log(`👀 Viewed status from ${poster}`);
-          } catch (err) {
-            console.error(`❌ Status view error (${poster}):`, err.message);
-          }
+    // View statuses with a 3-8s delay
+    if (jid === 'status@broadcast') {
+      if (AUTO_VIEW_STATUS) {
+        const poster = (msg.key.participant || 'unknown').split('@')[0];
+        await sleep(Math.floor(Math.random() * 5000) + 3000);
+        try {
+          await sock.readMessages([msg.key]);
+          console.log(`👀 Viewed status from ${poster}`);
+        } catch (err) {
+          console.error(`❌ Status view error (${poster}):`, err.message);
         }
-        continue;
       }
+      continue;
+    }
 
-      // Reply to all DMs except groups, own messages, and non-DM chats
-      if (jid.endsWith('@g.us') || jid.endsWith('@newsletter')) continue;
-if (msg.key.fromMe) continue;
-if (!jid.endsWith('@s.whatsapp.net') && !jid.endsWith('@lid')) continue;
-const baseMessage =
-  msg.message?.ephemeralMessage?.message ||
-  msg.message?.associatedChildMessage?.message ||
-  msg.message;
+    // Reply only to direct WhatsApp chats
+    if (jid.endsWith('@g.us') || jid.endsWith('@newsletter')) continue;
+    if (!jid.endsWith('@s.whatsapp.net') && !jid.endsWith('@lid')) continue;
 
+    const text =
+      baseMessage?.conversation ||
+      baseMessage?.extendedTextMessage?.text;
 
+    if (!text || !text.trim()) continue;
 
-  // Fallback or intentional text reply
-  if (reply) {
-    await sock.sendMessage(jid, { text: reply }, { quoted: msg });
-  }
+    const now = Date.now();
+    const prevReply = lastReplyAt.get(jid) || 0;
+    if (now - prevReply < REPLY_COOLDOWN_MS) continue;
 
+    const sender = jid.split('@')[0];
+    console.log(`📩 [${sender}]: ${text}`);
 
-if (!msg.message?.conversation && !msg.message?.extendedTextMessage?.text) {
-  console.log('🔎 Non-text message keys:', {
-    jid,
-    topKeys: Object.keys(msg.message || {}),
-    baseKeys: Object.keys(baseMessage || {}),
-    hasViewOnce: Boolean(viewOnceContent),
+    try {
+      await sleep(Math.floor(Math.random() * 1500) + 1000);
+      await sock.readMessages([msg.key]);
+
+      await sock.sendPresenceUpdate('composing', jid);
+      const reply = await generateHumanReply(jid, text.trim());
+
+      if (reply) {
+        const typingTime = Math.min(Math.max(reply.length * 50, 1500), 5000);
+        await sleep(typingTime);
+
+        await sock.sendPresenceUpdate('paused', jid);
+        await sock.sendMessage(jid, { text: reply });
+        lastReplyAt.set(jid, Date.now());
+        console.log(`📤 [Bot -> ${sender}]: ${reply}`);
+      } else {
+        await sock.sendPresenceUpdate('paused', jid);
+      }
+    } catch (err) {
+      console.error(`❌ Error replying to ${sender}:`, err.message);
+    }
+
+    }
+
   });
-}
 
-if (viewOnceContent) {
-  try {
-    const mediaType = getContentType(viewOnceContent);
-    const mediaObj = viewOnceContent[mediaType];
-    const captionText = mediaObj?.caption || '';
-
-    const buffer = await downloadMediaMessage(
-      { ...msg, message: viewOnceContent },
-      'buffer',
-      {},
-      { logger: pino({ level: 'silent' }), reuploadRequest: sock.updateMediaMessage }
-    );
-
-    const ext =
-      mediaType === 'imageMessage' ? 'jpg' :
-      mediaType === 'videoMessage' ? 'mp4' :
-      mediaType === 'audioMessage' ? 'ogg' : 'bin';
-
-    const fileName = `viewonce_${Date.now()}.${ext}`;
-    const filePath = path.join(DOWNLOAD_DIR, fileName);
-    fs.writeFileSync(filePath, buffer);
-
-    const sendPayload =
-      mediaType === 'imageMessage'
-        ? {
-            image: buffer,
-            caption: captionText
-              ? `👁️ From ${jid}: ${captionText}`
-              : `👁️ View-once photo from ${jid}`,
-          }
-        : mediaType === 'videoMessage'
-          ? {
-              video: buffer,
-              caption: captionText
-                ? `👁️ From ${jid}: ${captionText}`
-                : `👁️ View-once video from ${jid}`,
-            }
-          : {
-              audio: buffer,
-              ptt: Boolean(mediaObj?.ptt),
-              mimetype: mediaObj?.mimetype || 'audio/ogg; codecs=opus',
-            };
-
-    await sock.sendMessage(VIEW_ONCE_TARGET_JID, sendPayload);
-    console.log(`✅ Sent view-once ${mediaType} to ${VIEW_ONCE_TARGET_JID} (saved: ${fileName})`);
-  } catch (err) {
-    console.error('❌ Failed to process view-once media:', err.message);
   }
-  continue;
-}
-      const text =
-        msg.message.conversation ||
-        msg.message.extendedTextMessage?.text;
-
-      if (!text || !text.trim()) continue;
-
-      const now = Date.now();
-      const prevReply = lastReplyAt.get(jid) || 0;
-      if (now - prevReply < REPLY_COOLDOWN_MS) continue;
-
-      const sender = jid.split('@')[0];
-      console.log(`📩 [${sender}]: ${text}`);
-
-      try {
-        await sleep(Math.floor(Math.random() * 1500) + 1000);
-        await sock.readMessages([msg.key]);
-
-        await sock.sendPresenceUpdate('composing', jid);
-        const reply = await generateHumanReply(jid, text.trim());
-
-        if (reply) {
-          const typingTime = Math.min(Math.max(reply.length * 50, 1500), 5000);
-          await sleep(typingTime);
-
-          await sock.sendPresenceUpdate('paused', jid);
-          await sock.sendMessage(jid, { text: reply });
-          lastReplyAt.set(jid, Date.now());
-          console.log(`📤 [Bot -> ${sender}]: ${reply}`);
-        } else {
-          await sock.sendPresenceUpdate('paused', jid);
-        }
-      } catch (err) {
-        console.error(`❌ Error replying to ${sender}:`, err.message);
-      }
-    }
-    });
-    }
 
 startHealthServer();
 startBot();
@@ -456,4 +382,4 @@ process.on('SIGINT', () => {
 process.on('SIGTERM', () => {
   console.log('\n🛑 Shutting down...');
   process.exit(0);
-});
+  });
