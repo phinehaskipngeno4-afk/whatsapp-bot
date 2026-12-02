@@ -11,6 +11,7 @@ import pino from 'pino';
 import http from 'node:http';
 import 'dotenv/config';
 import fs from 'node:fs';
+import sharp from 'sharp';
 import path from 'node:path';
 
 
@@ -41,7 +42,8 @@ Identity & Background:
 
 
 Texting Style (CRITICAL):
-- Text like a normal Kenyan uni guy on WhatsApp—casual, natural, short (1 to 2 short sentences max, or even a few words like "yes mambet", "rada safi?", "what's up gyal", "what's up bro", "niaje", "niko poa", "sawa mehn", "fr?", "yeah manzee" when it fits).
+- Only give  one reply at a time, never multiple replies in a row.
+- Text like a normal Kenyan uni guy on WhatsApp—casual, natural, short (1 to 2 short sentences max, or even a few words like "yes mambet", "rada safi", "what's up gyal", "what's up bro", "niaje", "niko poa", "sawa mehn", "fr?", "yeah manzee", when it fits).
 - Match the language and vibe of whoever texts you: if they use Sheng/Kiswahili, reply naturally with Kenyan slang; if they text in plain English, keep it casual English.
 - Never write long paragraphs, never use bullet points, and never sound like customer support or an AI ("How can I assist you?", "Let's see if I can fix it lol").
 - Don't over-explain or volunteer to do work unless they actually ask.
@@ -150,6 +152,34 @@ const STICKER_BANK = {
   sad: './stickers/sad.webp',
   shock: './stickers/shock.webp',
 };
+const STICKERS_DIR = path.resolve("./stickers");
+
+const STICKER_MAP = {
+  laugh: "laugh.webp",
+  love: "love.webp",
+  sad: "sad.webp",
+  shock: "shock.webp",
+};
+
+function pickStickerPath(mood) {
+  const cleaned = (mood || "").trim().toLowerCase();
+
+  for (const [key, fileName] of Object.entries(STICKER_MAP)) {
+    if (cleaned.includes(key)) {
+      const fullPath = path.join(STICKERS_DIR, fileName);
+      if (fs.existsSync(fullPath)) return fullPath;
+    }
+  }
+
+  if (fs.existsSync(STICKERS_DIR)) {
+    const files = fs.readdirSync(STICKERS_DIR).filter((f) => f.endsWith(".webp"));
+    if (files.length > 0) {
+      return path.join(STICKERS_DIR, files[Math.floor(Math.random() * files.length)]);
+    }
+  }
+
+  return null;
+}
 
 async function saveIncomingSticker(sock, msg, baseMessage) {
   if (!baseMessage?.stickerMessage) return;
@@ -186,36 +216,52 @@ async function handleStickerMessage(sock, msg, baseMessage) {
 
   const pngBuffer = await sharp(webpBuffer).png().toBuffer();
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
-    contents: [
-      {
-        inlineData: {
-          mimeType: 'image/png',
-          data: pngBuffer.toString('base64'),
-        },
-      },
-      `You are replying to a WhatsApp sticker.
+  let response;
+  const stickerReplyPrompt = `You are replying to a WhatsApp sticker.
 Decide the best response:
 - If a sticker reaction fits naturally, reply ONLY with: STICKER:<mood> where <mood> is one of: ${Object.keys(STICKER_BANK).join(', ')}
-- Otherwise, reply with a brief, natural text message reacting to the sticker.`,
-    ],
-  });
+- Otherwise, reply with a brief, natural text message reacting to the sticker.`;
+
+  for (const modelName of MODEL_FALLBACKS) {
+    try {
+      response = await ai.models.generateContent({
+        model: modelName,
+        contents: [
+          { text: stickerReplyPrompt },
+          {
+            inlineData: {
+              mimeType: 'image/png',
+              data: pngBuffer.toString('base64'),
+            },
+          },
+        ],
+      });
+      if (response?.text) break;
+    } catch (err) {
+      console.warn(`⚠️ Model ${modelName} failed for sticker reply, trying next fallback:`, err.message);
+    }
+  }
+
+  if (!response?.text) {
+    throw new Error('All fallback models failed to classify sticker');
+  }
 
   const reply = (response.text || '').trim();
 
   if (reply.startsWith('STICKER:')) {
-    const mood = reply.replace('STICKER:', '').trim().toLowerCase();
-    const stickerPath = STICKER_BANK[mood];
+  const mood = reply.replace('STICKER:', '').trim().toLowerCase();
+  const stickerPath = STICKER_BANK[mood] || pickStickerPath(mood);
 
-    if (stickerPath && fs.existsSync(stickerPath)) {
-      await sock.sendMessage(
-        jid,
-        { sticker: fs.readFileSync(stickerPath) },
-        { quoted: msg }
-      );
-      return;
-    }
+  if (stickerPath && fs.existsSync(stickerPath)) {
+    await sock.sendMessage(
+      jid,
+      { sticker: fs.readFileSync(stickerPath) },
+      { quoted: msg }
+    );
+  } else {
+    console.warn('⚠️ No sticker file found for mood:', mood);
+  }
+  return;
   }
 
   if (reply) {
