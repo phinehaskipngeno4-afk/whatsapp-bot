@@ -147,8 +147,9 @@ history.push({ role: 'model', parts: [{ text: replyText }] });
   const INBOX_DIR = './stickers/inbox';
 
 const STICKER_BANK = {
-  laugh: './stickers/laugh.webp',
-  love: './stickers/love.webp',
+  laugh: './stickers/c:/Users/PC/AppData/Local/Packages/5319275A.WhatsAppDesktop_cv1g1gvanyjgm/LocalState/sessions/84781AF4EBD948DEA02B7BF59884A6BE1BF6D81F/transfers/2026-49/WhatsApp Sticker 2026-12-03 at 12.35.53',
+  laugh2: './stickers/c:\\Users\\PC\\AppData\\Local\\Packages\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm\\LocalState\\sessions\\84781AF4EBD948DEA02B7BF59884A6BE1BF6D81F\\transfers\\2026-49\\WhatsApp Sticker 2026-12-02 at 03.22.29',
+  love: './stickers/c:\\Users\\PC\\AppData\\Local\\Packages\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm\\LocalState\\sessions\\84781AF4EBD948DEA02B7BF59884A6BE1BF6D81F\\transfers\\2026-49\\WhatsApp Sticker 2026-12-03 at 12.35.53',
   sad: './stickers/sad.webp',
   shock: './stickers/shock.webp',
 };
@@ -354,10 +355,8 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
       } catch (err) {
         console.error('Sticker handling failed:', err);
       }
-      continue;
-    }
-
-    // View statuses with a 3-8s delay
+      };
+       // View statuses with a 3-8s delay
     if (jid === 'status@broadcast') {
       if (AUTO_VIEW_STATUS) {
         const poster = (msg.key.participant || 'unknown').split('@')[0];
@@ -371,6 +370,7 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
       }
       continue;
     }
+    
 
     // Reply only to direct WhatsApp chats
     if (jid.endsWith('@g.us') || jid.endsWith('@newsletter')) continue;
