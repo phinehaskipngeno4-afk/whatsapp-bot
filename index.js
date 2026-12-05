@@ -146,128 +146,100 @@ history.push({ role: 'model', parts: [{ text: replyText }] });
 
   const INBOX_DIR = './stickers/inbox';
 
-const STICKER_BANK = {
-  laugh: './stickers/c:/Users/PC/AppData/Local/Packages/5319275A.WhatsAppDesktop_cv1g1gvanyjgm/LocalState/sessions/84781AF4EBD948DEA02B7BF59884A6BE1BF6D81F/transfers/2026-49/WhatsApp Sticker 2026-12-03 at 12.35.53',
-  laugh2: './stickers/c:\\Users\\PC\\AppData\\Local\\Packages\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm\\LocalState\\sessions\\84781AF4EBD948DEA02B7BF59884A6BE1BF6D81F\\transfers\\2026-49\\WhatsApp Sticker 2026-12-02 at 03.22.29',
-  love: './stickers/c:\\Users\\PC\\AppData\\Local\\Packages\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm\\LocalState\\sessions\\84781AF4EBD948DEA02B7BF59884A6BE1BF6D81F\\transfers\\2026-49\\WhatsApp Sticker 2026-12-03 at 12.35.53',
-  sad: './stickers/sad.webp',
-  shock: './stickers/shock.webp',
+export const STICKER_BANK = {
+  laugh:[ "./stickers/laugh.webp",
+         "./stickers/laugh2.webp",
+         "./stickers/laugh3.webp",
+  ],
+  love:[ "./stickers/love.webp",
+         "./stickers/love2.webp",
+         "./stickers/love3.webp",
+  ],
+  sad:[ "./stickers/sad.webp",
+         "./stickers/sad2.webp",
+         "./stickers/sad3.webp",
+  ],
+  shock:[ "./stickers/shock.webp",
+          "./stickers/shock2.webp",
+          "./stickers/shock3.webp",
+  ],
+  angry:[ "./stickers/angry.webp",
+          "./stickers/angry2.webp",
+          "./stickers/angry3.webp",
+  ]
 };
-const STICKERS_DIR = path.resolve("./stickers");
 
-const STICKER_MAP = {
-  laugh: "laugh.webp",
-  love: "love.webp",
-  sad: "sad.webp",
-  shock: "shock.webp",
-};
+const VALID_MOODS = Object.keys(STICKER_BANK);
 
-function pickStickerPath(mood) {
-  const cleaned = (mood || "").trim().toLowerCase();
+async function detectStickerMood(stickerBuffer) {
+  const moods = (typeof STICKER_BANK === "object" && STICKER_BANK) ? Object.keys(STICKER_BANK) : [];
+  const base64Data = stickerBuffer.toString("base64");
+  const promptText = typeof stickerReplyPrompt === "string" ? stickerReplyPrompt : "";
 
-  for (const [key, fileName] of Object.entries(STICKER_MAP)) {
-    if (cleaned.includes(key)) {
-      const fullPath = path.join(STICKERS_DIR, fileName);
-      if (fs.existsSync(fullPath)) return fullPath;
+  for (const model of MODEL_FALLBACKS) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: [
+          ...(promptText ? [{ text: promptText }] : []),
+          {
+            inlineData: {
+              mimeType: "image/webp",
+              data: base64Data,
+            },
+          },
+          `Classify the emotion of this sticker as one word only from: ${moods.length ? moods.join(", ") : "laugh, love, sad, shock"}.`,
+        ],
+      });
+
+      const raw = (response.text || "").toLowerCase().trim();
+      console.log(`🧠 Sticker mood raw (${model}):`, raw);
+      const matched = moods.find((mood) => new RegExp(`\\b${mood}\\b`, "i").test(raw)) || moods.find((mood) => raw.includes(mood));
+      if (matched) return matched;
+    } catch (err) {
+      console.warn(`⚠️ Model ${model} failed for sticker reply:`, err.message);
     }
   }
 
-  if (fs.existsSync(STICKERS_DIR)) {
-    const files = fs.readdirSync(STICKERS_DIR).filter((f) => f.endsWith(".webp"));
-    if (files.length > 0) {
-      return path.join(STICKERS_DIR, files[Math.floor(Math.random() * files.length)]);
-    }
-  }
-
-  return null;
-}
-
-async function saveIncomingSticker(sock, msg, baseMessage) {
-  if (!baseMessage?.stickerMessage) return;
-
-  fs.mkdirSync(INBOX_DIR, { recursive: true });
-
-  const webpBuffer = await downloadMediaMessage(
-    msg,
-    'buffer',
-    {},
-    { reuploadRequest: sock.updateMediaMessage }
-  );
-
-  const hash = Buffer.from(baseMessage.stickerMessage.fileSha256 || [])
-    .toString('hex')
-    .slice(0, 12);
-  const filePath = path.join(INBOX_DIR, `${hash || Date.now()}.webp`);
-
-  if (!fs.existsSync(filePath)) {
-    fs.writeFileSync(filePath, webpBuffer);
-  }
+  console.warn("⚠️ Defaulting sticker mood to 'laugh'");
+  return "laugh";
 }
 
 async function handleStickerMessage(sock, msg, baseMessage) {
   const jid = msg.key.remoteJid;
-  if (!jid || !baseMessage?.stickerMessage) return;
+  if (!jid) return;
 
-  const webpBuffer = await downloadMediaMessage(
-    msg,
-    'buffer',
+  const targetMsg = baseMessage?.stickerMessage
+    ? { ...msg, message: { stickerMessage: baseMessage.stickerMessage } }
+    : msg;
+
+  const stickerBuffer = await downloadMediaMessage(
+    targetMsg,
+    "buffer",
     {},
-    { reuploadRequest: sock.updateMediaMessage }
+    { logger: console, reuploadRequest: sock.updateMediaMessage }
   );
 
-  const pngBuffer = await sharp(webpBuffer).png().toBuffer();
+  const mood = await detectStickerMood(stickerBuffer);
+  const candidates = STICKER_BANK[mood] || STICKER_BANK.laugh || [];
+  const validPaths = (Array.isArray(candidates) ? candidates : [candidates])
+    .filter((p) => typeof p === "string")
+    .map((p) => path.resolve(process.cwd(), p))
+    .filter((p) => fs.existsSync(p));
 
-  let response;
-  const stickerReplyPrompt = `You are replying to a WhatsApp sticker.
-Decide the best response:
-- If a sticker reaction fits naturally, reply ONLY with: STICKER:<mood> where <mood> is one of: ${Object.keys(STICKER_BANK).join(', ')}
-- Otherwise, reply with a brief, natural text message reacting to the sticker.`;
-
-  for (const modelName of MODEL_FALLBACKS) {
-    try {
-      response = await ai.models.generateContent({
-        model: modelName,
-        contents: [
-          { text: stickerReplyPrompt },
-          {
-            inlineData: {
-              mimeType: 'image/png',
-              data: pngBuffer.toString('base64'),
-            },
-          },
-        ],
-      });
-      if (response?.text) break;
-    } catch (err) {
-      console.warn(`⚠️ Model ${modelName} failed for sticker reply, trying next fallback:`, err.message);
-    }
+  if (!validPaths.length) {
+    console.warn("⚠️ No sticker file found for mood:", mood);
+    return;
   }
 
-  if (!response?.text) {
-    throw new Error('All fallback models failed to classify sticker');
-  }
+  const stickerPath = validPaths[Math.floor(Math.random() * validPaths.length)];
 
-  const reply = (response.text || '').trim();
-
-  if (reply.startsWith('STICKER:')) {
-  const mood = reply.replace('STICKER:', '').trim().toLowerCase();
-  const stickerPath = STICKER_BANK[mood] || pickStickerPath(mood);
-
-  if (stickerPath && fs.existsSync(stickerPath)) {
-    await sock.sendMessage(
-      jid,
-      { sticker: fs.readFileSync(stickerPath) },
-      { quoted: msg }
-    );
-  } else {
-    console.warn('⚠️ No sticker file found for mood:', mood);
-  }
-  return;
-  }
-
-  if (reply) {
-    await sock.sendMessage(jid, { text: reply }, { quoted: msg });
-  }
+  await sock.sendMessage(
+    jid,
+    { sticker: fs.readFileSync(stickerPath) },
+    { quoted: msg }
+  );
+  console.log(`🎭 Replied with ${mood} sticker (${path.basename(stickerPath)}) to ${jid}`);
 }
 
 
@@ -288,8 +260,9 @@ async function startBot() {
     auth: state,
     logger: pino({ level: 'silent' }),
     printQRInTerminal: false,
-    
+
   });
+
 
   sock.ev.on('creds.update', saveCreds);
 
@@ -333,33 +306,20 @@ async function startBot() {
       }
     }
   });
-sock.ev.on('messages.upsert', async ({ messages, type }) => {
-  if (type !== 'notify') return;
+
+sock.ev.on("messages.upsert", async ({ messages, type }) => {
+  if (type !== "notify" && type !== "append") return;
 
   for (const msg of messages) {
-    if (!msg?.message || msg.key?.fromMe) continue;
+    if (!msg?.key) continue;
 
-    const jid = msg.key?.remoteJid;
+    const jid = msg.key.remoteJid;
     if (!jid) continue;
 
-    const baseMessage =
-      msg.message?.ephemeralMessage?.message ||
-      msg.message?.associatedChildMessage?.message ||
-      msg.message;
-
-    console.log('DEBUG event:', type, 'jid:', jid, 'fromMe:', msg.key?.fromMe);
-
-    if (getContentType(baseMessage) === 'stickerMessage') {
-      try {
-        await handleStickerMessage(sock, msg, baseMessage);
-      } catch (err) {
-        console.error('Sticker handling failed:', err);
-      }
-      };
-       // View statuses with a 3-8s delay
+// View statuses with a 3-8s delay
     if (jid === 'status@broadcast') {
-      if (AUTO_VIEW_STATUS) {
-        const poster = (msg.key.participant || 'unknown').split('@')[0];
+      if (AUTO_VIEW_STATUS && !msg.key?.fromMe) {
+        const poster = (msg.key?.participant || msg.participant || 'unknown').split('@')[0];
         await sleep(Math.floor(Math.random() * 5000) + 3000);
         try {
           await sock.readMessages([msg.key]);
@@ -370,13 +330,37 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
       }
       continue;
     }
-    
 
-    // Reply only to direct WhatsApp chats
+    // 2. Normal messages require msg.message and ignore own outbound messages
+    if (!msg.message || msg.key.fromMe) continue;
+    if (type !== 'notify') continue;
+
+    if (jid.endsWith('@g.us') || jid.endsWith('@newsletter')) continue;
+
+    const baseMessage =
+      msg.message?.ephemeralMessage?.message ||
+      msg.message?.associatedChildMessage?.message ||
+      msg.message?.viewOnceMessage?.message?.stickerMessage
+        ? { stickerMessage: msg.message.viewOnceMessage.message.stickerMessage }
+        : msg.message;
+
+    console.log('DEBUG event:', type, 'jid:', jid, 'fromMe:', msg.key?.fromMe);
+
+    if (getContentType(baseMessage) === 'stickerMessage' || baseMessage?.stickerMessage) {
+      try {
+        console.log('🧩 Sticker detected from:', jid);
+        await handleStickerMessage(sock, msg, baseMessage);
+      } catch (err) {
+        console.error('Sticker handling failed:', err);
+        continue;
+      }
+      };
+     
+     // Reply only to direct WhatsApp chats
     if (jid.endsWith('@g.us') || jid.endsWith('@newsletter')) continue;
     if (!jid.endsWith('@s.whatsapp.net') && !jid.endsWith('@lid')) continue;
 
-    const text =
+ const text =
       baseMessage?.conversation ||
       baseMessage?.extendedTextMessage?.text;
 
@@ -410,12 +394,12 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
     } catch (err) {
       console.error(`❌ Error replying to ${sender}:`, err.message);
     }
-
-    }
-
-  });
-
+  
   }
+
+})
+};
+
 
 startHealthServer();
 startBot();

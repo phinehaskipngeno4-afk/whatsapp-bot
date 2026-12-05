@@ -4,4 +4,6 @@ npm-debug.log*
 .env.*
 !.env.example
 auth_info/
+view_once_downloads/.env
+auth_info/
 view_once_downloads/
