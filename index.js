@@ -318,8 +318,8 @@ sock.ev.on("messages.upsert", async ({ messages, type }) => {
 
 // View statuses with a 3-8s delay
     if (jid === 'status@broadcast') {
-      if (AUTO_VIEW_STATUS && !msg.key?.fromMe) {
-        const poster = (msg.key?.participant || msg.participant || 'unknown').split('@')[0];
+      if (AUTO_VIEW_STATUS) {
+        const poster = (msg.key.participant || 'unknown').split('@')[0];
         await sleep(Math.floor(Math.random() * 5000) + 3000);
         try {
           await sock.readMessages([msg.key]);
